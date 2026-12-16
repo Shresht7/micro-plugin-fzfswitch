@@ -14,6 +14,7 @@ local os = import("os")
 config.RegisterGlobalOption("fzfswitch", "cmd", "")
 config.RegisterGlobalOption("fzfswitch", "sort", "modified")
 config.RegisterGlobalOption("fzfswitch", "opts", "--layout reverse --tiebreak index --preview 'bat {} --style plain --color always' --preview-window 'right:75%'")
+config.RegisterGlobalOption("fzfswitch", "inherit_opts", false)
 
 -- =======
 -- HELPERS
@@ -54,7 +55,12 @@ local function fzfSwitch(bp)
 
     -- Set the fzf options for this process
     local pluginOpts = config.GetGlobalOption("fzfswitch.opts") or ""
-    os.Setenv("FZF_DEFAULT_OPTS", pluginOpts)
+    local shouldInheritOpts = config.GetGlobalOption("fzfswitch.inherit_opts")
+    local combinedOpts = pluginOpts
+    if shouldInheritOpts and prevOpt ~= "" then
+        combinedOpts = (pluginOpt ~= "") and (prevOpt .. " " .. pluginOpts) or prevOpt
+    end
+    os.Setenv("FZF_DEFAULT_OPTS", combinedOpts)
 
     -- Run fzf
     local ok, output, err = pcall(shell.RunInteractiveShell, "fzf", false, true)
