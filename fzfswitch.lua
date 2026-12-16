@@ -39,6 +39,9 @@ config.RegisterGlobalOption("fzfswitch", "mru", true)
 -- Maximum number of paths persisted in the MRU history file
 config.RegisterGlobalOption("fzfswitch", "mru_limit", 200)
 
+-- Which MRU entries to include: "cwd" (current directory only) or "global" (all recorded files)
+config.RegisterGlobalOption("fzfswitch", "mru_scope", "cwd")
+
 -- =======
 -- HELPERS
 -- =======
@@ -77,20 +80,54 @@ local function focusExistingBuffer(targetPath)
     return false
 end
 
---- The command to execute to get the list of files
-local function buildFileCommand()
+--- Returns true if relative path escapes the current working directory
+---@param relPath string
+---@return boolean
+local function isOutsideDir(relPath)
+    return relPath == ".." or relPath.sub(1, 3) == "../" or relPath:sub(1, 3) == "..\\"
+end
+
+--- Run the configured file-list command and return paths sorted by filesystem recency
+---@return string[], any
+local function fetchFileSystemFiles()
     local customCmd = config.GetGlobalOption("fzfswitch.cmd")
+
+    local out, err
     if customCmd ~= nil and customCmd ~= "" then
-        return customCmd
+        if isWindows then
+            out, err = shell.ExecCommand("cmd", "/c", customCmd)
+        else
+            out, err = shell.ExecCommand("sh", "-c", customCmd)
+        end
+    else
+        local sortMode = config.GetGlobalOption("fzfswitch.sort")
+        if sortMode ~= "accessed" then
+            sortMode = "modified"
+        end
+        out, err = shell.ExecCommand("rg", "--files", "--sortr", sortMode)
     end
 
-    local sortMode = config.GetGlobalOption("fzfswitch.sort")
-    if sortMode ~= "accessed" then
-        sortMode = "modified"
+    local files = {}
+    if out ~= nil and out ~= "" then
+        for line in out:gmatch("[^\r\n]+") do
+            if line ~= "" then
+                table.insert(files, line)
+            end
+        end
     end
 
-    -- rg respects .gitignore, works cross-platform, and reverse-sorts newest first
-    return "rg --files --sortr " .. sortMode
+    return files, err
+end
+
+--- Build a portable command that streams a temp file into fzf
+---@param tmpPath string
+---@return string
+local function buildReaderCommand(tmpPath)
+    if isWindows then
+        return 'type "' .. tmpPath .. '"'
+    end
+    local escaped = tmpPath:gsub("'", "'\\''")
+    return "cat '" .. escaped .. "'"
 end
 
 --- Returns true when path exists on disk and is a regular file (not a directory)
@@ -179,6 +216,56 @@ local function recordMRU(path)
     writeMRU(updated)
 end
 
+--- Merge MRU entries ahead of filesystem recency list, deduplicated
+---@return string[], any
+local function buildMergedFileList()
+    local merged = {}
+    local seen = {}
+
+    local cwd, cwdErr = os.Getwd()
+    local useMRU = config.GetGlobalOption("fzfswitch.mru")
+    local scope = config.GetGlobalOption("fzfswitch.mru_scope")
+
+    -- Prepend MRU entries first
+    if useMRU then
+        for _, absPath in ipairs(readMRU()) do
+            if fileExists(absPath) then
+                local displayPath = nil
+                if cwdErr == nil and cwd ~= "" then
+                    local rel, relErr = filepath.Rel(cwd, absPath)
+                    if relErr == nil and rel ~= "." and not isOutsideDir(rel) then
+                        displayPath = rel
+                    elseif scope == "global" then
+                        displayPath = absPath
+                    end
+                elseif scope == "global" then
+                    displayPath = absPath
+                end
+
+                if displayPath ~= nil then
+                    local key = normKey(displayPath)
+                    if not seen[key] then
+                        seen[key] = true
+                        table.insert(merged, displayPath)
+                    end
+                end
+            end
+        end
+    end
+
+    -- Append filesystem recency list, skipping duplicates already in MRU
+    local fsFiles, fsErr = fetchFileSystemFiles()
+    for _, path in ipairs(fsFiles) do
+        local key = normKey(path)
+        if not seen[key] then
+            seen[key] = true
+            table.insert(merged, path)
+        end
+    end
+
+    return merged, fsErr
+end
+
 -- ========
 -- COMMANDS
 -- ========
@@ -207,23 +294,43 @@ end
 --- Switch files using fzf
 ---@param bp BufPane
 local function fzfSwitch(bp)
-    -- Determine the command to run to get the list of files
-    local fileCmd = buildFileCommand()
+    local files, fsErr = buildMergedFileList()
+    if #files == 0 then
+        if fsErr ~= nil then
+            micro.InfoBar():Error("fzfswitch: " .. tostring(fsErr))
+        else
+            micro.InfoBar():Message("fzfswitch: no files found")
+        end
+        return
+    end
+
+    -- Write merged list to a short-lived temp file for fzf to stream
+    local tmpFile = filepath.Join(os.TempDir(), "micro-fzfswitch-" .. tostring(os.Getpid()) .. ".txt")
+    local f, openErr = io.open(tmpFile, "w")
+    if f == nil then
+        micro.InfoBar():Error("fzfswitch: failed to create temp list: " .. tostring(openErr))
+        return
+    end
+    f:write(table.concat(files, "\n") .. "\n")
+    f:close()
+
+    -- Build the command to read
+    local readerCmd = buildReaderCommand(tmpFile)
 
     -- Check existing fzf environment variables
     local prevCmd = os.Getenv("FZF_DEFAULT_COMMAND")
     local prevOpt = os.Getenv("FZF_DEFAULT_OPTS")
 
-    -- Set the fzf cmd for this process
-    os.Setenv("FZF_DEFAULT_COMMAND", fileCmd)
-
-    -- Set the fzf options for this process
+    -- Construct the fzf options
     local pluginOpts = config.GetGlobalOption("fzfswitch.opts") or ""
     local shouldInheritOpts = config.GetGlobalOption("fzfswitch.inherit_opts")
     local combinedOpts = pluginOpts
     if shouldInheritOpts and prevOpt ~= "" then
         combinedOpts = (pluginOpts ~= "") and (prevOpt .. " " .. pluginOpts) or prevOpt
     end
+
+    -- Set the fzf cmd and options for this process
+    os.Setenv("FZF_DEFAULT_COMMAND", readerCmd)
     os.Setenv("FZF_DEFAULT_OPTS", combinedOpts)
 
     -- Run fzf
@@ -232,6 +339,7 @@ local function fzfSwitch(bp)
     -- Always restore environment variables so that later subshells stay clean
     os.Setenv("FZF_DEFAULT_COMMAND", prevCmd)
     os.Setenv("FZF_DEFAULT_OPTS", prevOpt)
+    os.Remove(tmpFile)
 
     -- Check for errors during fzf execution and handle them
     if not ok then
