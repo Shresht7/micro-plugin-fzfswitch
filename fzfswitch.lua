@@ -75,7 +75,7 @@ local function focusExistingBuffer(targetPath)
     for i = 1, #tabs.List do
         local tab = tabs.List[i]
         for j = 1, #tab.Panes do
-            local pane = tab.Panes[j]
+            local pane = tab.Panes[j] --[[@as BufPane]]
             if pane.Buf ~= nil and pane.Buf.Path ~= "" and normKey(pane.Buf.AbsPath) == targetKey then
                 tabs:SetActive(i - 1)
                 tab:SetActive(j - 1)
