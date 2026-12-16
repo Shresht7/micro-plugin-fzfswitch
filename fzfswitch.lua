@@ -582,4 +582,5 @@ end
 function init()
     config.MakeCommand("fzfswitch", fzfSwitch, config.NoComplete)
     config.TryBindKey("Ctrl-p", "command:fzfswitch", false)
+    config.AddRuntimeFile("fzfswitch", config.RTHelp, "help/fzfswitch.md")
 end
