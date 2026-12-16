@@ -36,7 +36,7 @@ Use <kbd>Tab</kbd> to select more files.
 Press <kbd>Enter</kbd> to open them.
 Use <kbd>Esc</kbd> to cancel.
 
-When inside a Git repositry, files are listed relative to repository root by default.
+When inside a Git repository, files are listed relative to repository root by default.
 
 ## Options
 
@@ -125,3 +125,15 @@ Default: `200`
 `"cwd"` (entries within the search root) or `"global"` (all recorded files).
 
 Default: `"cwd"`
+
+Example `~/.config/micro/settings.json`:
+
+```json
+{
+    "fzfswitch.sort": "modified",
+    "fzfswitch.root": "git",
+    "fzfswitch.multi_open": "tab",
+    "fzfswitch.mru_scope": "cwd",
+    "fzfswitch.opts": "--layout reverse --tiebreak index --height 80% --border --preview 'bat {} --style plain --color always'"
+}
+```
