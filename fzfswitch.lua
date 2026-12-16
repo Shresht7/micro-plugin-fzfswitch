@@ -263,6 +263,9 @@ local function buildMergedFileList()
         end
     end
 
+    -- Swap the first and second positions so that the first entry is not the current file
+    merged[1], merged[2] = merged[2], merged[1]
+
     return merged, fsErr
 end
 
