@@ -48,6 +48,9 @@ config.RegisterGlobalOption("fzfswitch", "multi", true)
 -- How to open multiple files when fzfswitch.open is "current". Options: tab, vsplit, hsplit
 config.RegisterGlobalOption("fzfswitch", "multi_open", "tab")
 
+-- Base directory for file listing: "git" (nearest Git root, fallback to cwd) or "cwd"
+config.RegisterGlobalOption("fzfswitch", "root", "git")
+
 -- =======
 -- HELPERS
 -- =======
@@ -155,6 +158,51 @@ local function parseSelectedPaths(output)
         end
     end
     return paths
+end
+
+--- Return the Git repository top-level directory, containing startDir, or nil
+---@param startDir string
+---@return string|nil
+local function findGitRoot(startDir)
+    if startDir == nil or startDir == "" then return nil end
+    local out, err = shell.ExecCommand("git", "-C", startDir, "rev-parse", "--show-toplevel")
+    if err ~= nil or out == nil then return nil end
+    local root = out:gsub("[\r\n]+$", "")
+    if root == "" then return nil end
+    return filepath.Clean(root)
+end
+
+--- Determien the base directory to search based on fzfswitch.root
+---@param currentPath string
+---@param origCwd string
+---@return string
+local function resolveSearchDir(currentPath, origCwd)
+    if config.GetGlobalOption("fzfswitch.root") ~= "git" then return origCwd end
+
+    -- Prefer the active buffer's directory (handles opening a file from outside its repo)
+    if currentPath ~= "" then
+        local gitRoot = findGitRoot(filepath.Dir(currentPath))
+        if gitRoot ~= nil then return gitRoot end
+    end
+
+    -- Otherwise, fallback to the Git root of Micro's cwd, then cwd itself
+    return findGitRoot(origCwd) or origCwd
+end
+
+-- Convert a path picked relative to searchDir into a clean path openable from original cwd
+---@param path string
+---@param searchDir string
+---@param origCwd string
+---@return string
+local function resolvePathForOpen(path, searchDir, origCwd)
+    local abs = filepath.IsAbs(path) and path or filepath.Join(searchDir, path)
+    if origCwd ~= "" then
+        local rel, err = filepath.Rel(origCwd, abs)
+        if err == nil and rel ~= "." and not isOutsideDir(rel) then
+            return rel
+        end
+    end
+    return abs
 end
 
 -- ===========
@@ -381,31 +429,24 @@ local function buildFzfCmd()
     return fzf
 end
 
---- Switch files using fzf
----@param bp BufPane
-local function fzfSwitch(bp)
-    -- Determine current file path
-    local currentPath = ""
-    if bp ~= nil and bp.Buf ~= nil and bp.Buf.Path ~= "" then
-        currentPath = bp.Buf.AbsPath ~= "" and bp.Buf.AbsPath or bp.Buf.Path
-    end
-
+--- Build the file list and run fzf in the active working directory
+---@param currentPath string
+---@return string|nil, any, string|nil
+local function runFzf(currentPath)
+    -- Build file lists
     local files, fsErr = buildMergedFileList(currentPath)
     if #files == 0 then
         if fsErr ~= nil then
-            micro.InfoBar():Error("fzfswitch: " .. tostring(fsErr))
-        else
-            micro.InfoBar():Message("fzfswitch: no files found")
+            return nil, fsErr, nil
         end
-        return
+        return nil, nil, "fzfswitch: no files found"
     end
 
-    -- Write merged list to a short-lived temp file for fzf to stream
+    -- Write merged list to a short-lived temporary file for fzf to stream
     local tmpFile = filepath.Join(os.TempDir(), "micro-fzfswitch-" .. tostring(os.Getpid()) .. ".txt")
     local f, openErr = io.open(tmpFile, "w")
     if f == nil then
-        micro.InfoBar():Error("fzfswitch: failed to create temp list: " .. tostring(openErr))
-        return
+        return nil, "fzfswitch: failed to create temp list: " .. tostring(openErr)
     end
     f:write(table.concat(files, "\n") .. "\n")
     f:close()
@@ -440,14 +481,57 @@ local function fzfSwitch(bp)
     os.Setenv("FZF_DEFAULT_OPTS", prevOpt)
     os.Remove(tmpFile)
 
+    if not ok then return nil, output end
+
+    return output, err, nil
+end
+
+--- Switch files using fzf
+---@param bp BufPane
+local function fzfSwitch(bp)
+    -- Determine current file path
+    local currentPath = ""
+    if bp ~= nil and bp.Buf ~= nil and bp.Buf.Path ~= "" then
+        currentPath = bp.Buf.AbsPath ~= "" and bp.Buf.AbsPath or bp.Buf.Path
+    end
+
+    -- Save original cwd
+    local origCwd, cwdErr = os.Getwd()
+    if cwdErr ~= nil then origCwd = "" end
+
+    -- Determine search directory
+    local searchDir = origCwd
+    local changedDir = false
+    if origCwd ~= "" then
+        local targetDir = resolveSearchDir(currentPath, origCwd)
+        if targetDir ~= "" and normKey(targetDir) ~= normKey(origCwd) then
+            if os.Chdir(targetDir) == nil then
+                searchDir = targetDir
+                changedDir = true
+            end
+        end
+    end
+
+    -- Run fzf
+    local ok, output, err, infoMsg = pcall(runFzf, currentPath)
+
+    -- Always restore micro's working directory even if a Lua error occurs
+    if changedDir then os.Chdir(origCwd) end
+
     -- Check for errors during fzf execution and handle them
     if not ok then
         micro.InfoBar():Error("fzfswitch: " .. tostring(output))
         return
     end
+
+    -- Show info message if any
+    if infoMsg ~= nil then
+        micro.InfoBar():Message(infoMsg)
+    end
+
+    -- Exit 130 (Esc / Ctrl-C) and Exit 1 (No Match) are Normal Cancellations
     if err ~= nil then
         local msg = tostring(err)
-        -- Exit 130 (Esc / Ctrl-C) and Exit 1 (No Match) are Normal Cancellations
         if not msg:find("130") and not msg:find("exit status 1$") then
             micro.InfoBar():Error("fzfswitch: " .. msg)
         end
@@ -455,9 +539,14 @@ local function fzfSwitch(bp)
     end
 
     -- Switch to the selected file(s)
+    if output == nil or output == "" then return end
     local selected = parseSelectedPaths(output)
     if #selected > 0 then
-        openFiles(bp, selected)
+        local resolved = {}
+        for _, path in ipairs(selected) do
+            table.insert(resolved, resolvePathForOpen(path, searchDir, origCwd))
+        end
+        openFiles(bp, resolved)
     end
 end
 
