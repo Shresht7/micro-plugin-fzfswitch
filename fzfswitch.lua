@@ -58,7 +58,7 @@ local function fzfSwitch(bp)
     local shouldInheritOpts = config.GetGlobalOption("fzfswitch.inherit_opts")
     local combinedOpts = pluginOpts
     if shouldInheritOpts and prevOpt ~= "" then
-        combinedOpts = (pluginOpt ~= "") and (prevOpt .. " " .. pluginOpts) or prevOpt
+        combinedOpts = (pluginOpts ~= "") and (prevOpt .. " " .. pluginOpts) or prevOpt
     end
     os.Setenv("FZF_DEFAULT_OPTS", combinedOpts)
 
@@ -67,7 +67,7 @@ local function fzfSwitch(bp)
 
     -- Always restore environment variables so that later subshells stay clean
     os.Setenv("FZF_DEFAULT_COMMAND", prevCmd)
-    os.Setenv("FZF_DEFAULT_OPTIONS", prevOpt)
+    os.Setenv("FZF_DEFAULT_OPTS", prevOpt)
 
     -- Check for errors during fzf execution and handle them
     if not ok then
