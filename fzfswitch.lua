@@ -42,6 +42,12 @@ config.RegisterGlobalOption("fzfswitch", "mru_limit", 200)
 -- Which MRU entries to include: "cwd" (current directory only) or "global" (all recorded files)
 config.RegisterGlobalOption("fzfswitch", "mru_scope", "cwd")
 
+-- Enable fzf --multi (mark multiple files with Tab / Shift-Tab)
+config.RegisterGlobalOption("fzfswitch", "multi", true)
+
+-- How to open multiple files when fzfswitch.open is "current". Options: tab, vsplit, hsplit
+config.RegisterGlobalOption("fzfswitch", "multi_open", "tab")
+
 -- =======
 -- HELPERS
 -- =======
@@ -136,6 +142,19 @@ end
 local function fileExists(path)
     local info, err = os.Stat(path)
     return err == nil and info ~= nil and not info:IsDir()
+end
+
+--- Split fzf stdout into a list of non-empty selected file paths
+---@param output string
+---@return string[]
+local function parseSelectedPaths(output)
+    local paths = {}
+    for line in output:gmatch("[^\r\n]+") do
+        if line ~= "" then
+            table.insert(paths, line)
+        end
+    end
+    return paths
 end
 
 -- ===========
@@ -269,20 +288,15 @@ local function buildMergedFileList()
     return merged, fsErr
 end
 
--- ========
--- COMMANDS
--- ========
+-- ====
+-- OPEN
+-- ====
 
---- Open a file, optionally reusing an existing tab/pane
+--- Open a single file using a specific layout mode
 ---@param bp BufPane
 ---@param path string
-local function openFile(bp, path)
-    if config.GetGlobalOption("fzfswitch.reuse") and focusExistingBuffer(path) then
-        recordMRU(path)
-        return
-    end
-
-    local mode = config.GetGlobalOption("fzfswitch.open")
+---@param mode string
+local function openInMode(bp, path, mode)
     if mode == "tab" then
         bp:NewTabCmd({ path })
     elseif mode == "vsplit" then
@@ -292,6 +306,49 @@ local function openFile(bp, path)
     else
         bp:OpenCmd({ path })
     end
+end
+
+--- Open one or more selected files
+---@param bp BufPane
+---@param paths string[]
+local function openFiles(bp, paths)
+    if #paths == 0 then return end
+
+    local mode = config.GetGlobalOption("fzfswitch.open") or "current"
+
+    -- Single Selection: Buffer-reuse behaviour
+    if #paths == 1 then
+        local path = paths[1]
+        if config.GetGlobalOption("fzfswitch.reuse") and focusExistingBuffer(path) then
+            recordMRU(path)
+            return
+        end
+        openInMode(bp, path, mode)
+        return
+    end
+
+    -- Multi-Selection
+    if mode == "current" then
+        mode = config.GetGlobalOption("fzfswitch.multi_open") or "tab"
+        if mode == "current" then mode = "tab" end
+    end
+    for _, path in ipairs(paths) do
+        local targetPane = micro.CurPane() or bp
+        openInMode(targetPane, path, mode)
+    end
+end
+
+
+-- ========
+-- COMMANDS
+-- ========
+
+local function buildFzfCmd()
+    local fzf = "fzf"
+    if config.GetGlobalOption("fzfswitch.multi") then
+        fzf = fzf .. " --multi"
+    end
+    return fzf
 end
 
 --- Switch files using fzf
@@ -337,7 +394,8 @@ local function fzfSwitch(bp)
     os.Setenv("FZF_DEFAULT_OPTS", combinedOpts)
 
     -- Run fzf
-    local ok, output, err = pcall(shell.RunInteractiveShell, "fzf", false, true)
+    local fzf = buildFzfCmd()
+    local ok, output, err = pcall(shell.RunInteractiveShell, fzf, false, true)
 
     -- Always restore environment variables so that later subshells stay clean
     os.Setenv("FZF_DEFAULT_COMMAND", prevCmd)
@@ -358,10 +416,10 @@ local function fzfSwitch(bp)
         return
     end
 
-    -- Switch to the selected file
-    local selected = output:gsub("[\r\n]+$", "")
+    -- Switch to the selected file(s)
+    local selected = parseSelectedPaths(output)
     if selected ~= "" then
-        openFile(bp, selected)
+        openFiles(bp, selected)
     end
 end
 
