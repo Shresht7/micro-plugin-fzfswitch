@@ -90,7 +90,7 @@ end
 ---@param relPath string
 ---@return boolean
 local function isOutsideDir(relPath)
-    return relPath == ".." or relPath.sub(1, 3) == "../" or relPath:sub(1, 3) == "..\\"
+    return relPath == ".." or relPath:sub(1, 3) == "../" or relPath:sub(1, 3) == "..\\"
 end
 
 --- Run the configured file-list command and return paths sorted by filesystem recency
