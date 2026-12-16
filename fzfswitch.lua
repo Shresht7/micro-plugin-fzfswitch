@@ -236,14 +236,32 @@ local function recordMRU(path)
 end
 
 --- Merge MRU entries ahead of filesystem recency list, deduplicated
+--- @param currentAbsPath string|nil
 ---@return string[], any
-local function buildMergedFileList()
-    local merged = {}
-    local seen = {}
+local function buildMergedFileList(currentAbsPath)
+    local merged = {}           --- Merged file list
+    local seen = {}             --- Seen keys for deduplication
+    local deferredCurrent = nil -- move the currently open file to the end
 
+    -- Get current working dir and MRU settings
     local cwd, cwdErr = os.Getwd()
     local useMRU = config.GetGlobalOption("fzfswitch.mru")
     local scope = config.GetGlobalOption("fzfswitch.mru_scope")
+
+    -- Match the active buffer against both absolute and cwd-relative paths
+    local currentKeys = {}
+    if currentAbsPath ~= nil and currentAbsPath ~= "" then
+        local abs, err = filepath.Abs(currentAbsPath)
+        if err == nil then
+            currentKeys[normKey(abs)] = true
+            if cwdErr == nil and cwd ~= "" then
+                local rel, relErr = filepath.Rel(cwd, abs)
+                if relErr == nil and rel ~= "." and not isOutsideDir(rel) then
+                    currentKeys[normKey(rel)] = true
+                end
+            end
+        end
+    end
 
     -- Prepend MRU entries first
     if useMRU then
@@ -265,7 +283,11 @@ local function buildMergedFileList()
                     local key = normKey(displayPath)
                     if not seen[key] then
                         seen[key] = true
-                        table.insert(merged, displayPath)
+                        if currentKeys[key] then
+                            deferredCurrent = deferredCurrent or displayPath
+                        else
+                            table.insert(merged, displayPath)
+                        end
                     end
                 end
             end
@@ -278,12 +300,18 @@ local function buildMergedFileList()
         local key = normKey(path)
         if not seen[key] then
             seen[key] = true
-            table.insert(merged, path)
+            if currentKeys[key] then
+                deferredCurrent = deferredCurrent or path
+            else
+                table.insert(merged, path)
+            end
         end
     end
 
-    -- Swap the first and second positions so that the first entry is not the current file
-    merged[1], merged[2] = merged[2], merged[1]
+    -- Place the currently open buffer last so it stays reachable, but presents the most-likely target first
+    if deferredCurrent ~= nil then
+        table.insert(merged, deferredCurrent)
+    end
 
     return merged, fsErr
 end
@@ -354,7 +382,13 @@ end
 --- Switch files using fzf
 ---@param bp BufPane
 local function fzfSwitch(bp)
-    local files, fsErr = buildMergedFileList()
+    -- Determine current file path
+    local currentPath = ""
+    if bp ~= nil and bp.Buf ~= nil and bp.Buf.Path ~= "" then
+        currentPath = bp.Buf.AbsPath ~= "" and bp.Buf.AbsPath or bp.Buf.Path
+    end
+
+    local files, fsErr = buildMergedFileList(currentPath)
     if #files == 0 then
         if fsErr ~= nil then
             micro.InfoBar():Error("fzfswitch: " .. tostring(fsErr))
