@@ -222,12 +222,14 @@ local function recordMRU(path)
 
     -- Reread before writing so concurrent Micro instances don't clobber each other
     local existing = readMRU()
-    local targetKey = normKey(absPath)
+    local seen = { [normKey(absPath)] = true }
     local updated = { absPath }
 
     for _, entry in ipairs(existing) do
         if #updated >= limit then break end
-        if normKey(entry) ~= targetKey then
+        local key = normKey(entry)
+        if not seen[key] and fileExists(entry) then
+            seen[key] = true
             table.insert(updated, entry)
         end
     end
