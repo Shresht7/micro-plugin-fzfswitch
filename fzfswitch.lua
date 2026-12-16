@@ -5,6 +5,10 @@ local micro = import("micro")
 local config = import("micro/config")
 local shell = import("micro/shell")
 local os = import("os")
+local filepath = import("path/filepath")
+local runtime = import("runtime")
+
+local isWindows = (runtime.GOOS == "windows")
 
 -- =============
 -- CONFIGURATION
@@ -32,6 +36,60 @@ config.RegisterGlobalOption("fzfswitch", "reuse", true)
 -- =======
 -- HELPERS
 -- =======
+
+--- Normalize a filepath for reliable comparison
+---@param path string
+---@return string
+local function normKey(path)
+    local clean = filepath.Clean(path)
+    if isWindows then clean = clean:lower() end
+    return clean
+end
+
+--- Focus an already-open tab and pane matching targetPath
+---@param targetPath string
+---@return boolean
+local function focusExistingBuffer(targetPath)
+    local abspath, err = filepath.Abs(targetPath)
+    if err ~= nil then return false end
+
+    local tabs = micro.Tabs()
+    if tabs == nil then return false end
+
+    local targetKey = normKey(abspath)
+    for i = 1, #tabs.List do
+        local tab = tabs.List[i]
+        for j = 1, #tab.Panes do
+            local pane = tab.Panes[j]
+            if pane.Buf ~= nil and pane.Buf.Path ~= "" and normKey(pane.Buf.AbsPath) == targetKey then
+                tabs:SetActive(i - 1)
+                tab:SetActive(j - 1)
+                return true
+            end
+        end
+    end
+    return false
+end
+
+--- Open a file, optionally reusing an existing tab/pane
+---@param bp BufPane
+---@param path string
+local function openFile(bp, path)
+    if config.GetGlobalOption("fzfswitch.reuse") and focusExistingBuffer(path) then
+        return
+    end
+
+    local mode = config.GetGlobalOption("fzfswitch.open")
+    if mode == "tab" then
+        bp:NewTabCmd({ path })
+    elseif mode == "vsplit" then
+        bp:VSplitCmd({ path })
+    elseif mode == "hsplit" then
+        bp:HSplitCmd({ path })
+    else
+        bp:OpenCmd({ path })
+    end
+end
 
 --- The command to execute to get the list of files
 local function buildFileCommand()
@@ -99,8 +157,8 @@ local function fzfSwitch(bp)
     -- Switch to the selected file
     local selected = output:gsub("[\r\n]+$", "")
     if selected ~= "" then
-        bp:OpenCmd({selected})
-    end    
+        openFile(bp, selected)
+    end
 end
 
 -- ====
