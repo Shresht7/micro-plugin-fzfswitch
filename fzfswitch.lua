@@ -8,10 +8,11 @@ local config = import("micro/config")
 -- COMMANDS
 -- ========
 
---- Command to say hello
---- @param bp BufPane The current buffer pane
-local function helloCommand(bp)
-    micro.InfoBar():Message("Hello from Plugin")
+
+--- Switch files using fzf
+---@param bp BufPane
+local function fzfSwitch(bp)
+    micro.InfoBar():Message("Hello from fzfswitch")
 end
 
 -- ====
@@ -20,6 +21,6 @@ end
 
 --- Plugin Initialization. Called after buffers are ready
 function init()
-    config.MakeCommand("hello", helloCommand, config.NoComplete)
-    config.TryBindKey("Ctrl-r", "lua:hello.helloCommand", true)
+    config.MakeCommand("fzfswitch", fzfSwitch, config.NoComplete)
+    config.TryBindKey("Ctrl-p", "command:fzfswitch", false)
 end
