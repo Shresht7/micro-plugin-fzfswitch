@@ -4,6 +4,8 @@ Fuzzy file switcher for `micro` powered by `fzf`.
 
 Combines in-editor Most Recently Used (MRU) history with file-system recency sorting.
 
+![Demo GIF](./demo.gif)
+
 ---
 
 ## Requirements
