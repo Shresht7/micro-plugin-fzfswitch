@@ -51,7 +51,7 @@ local function fzfSwitch(bp)
     local prevOpt = os.Getenv("FZF_DEFAULT_OPTS")
 
     -- Set the fzf cmd for this process
-    os.Setenv("FZF_DEFAULT_COMMAND", buildFileCommand())
+    os.Setenv("FZF_DEFAULT_COMMAND", fileCmd)
 
     -- Set the fzf options for this process
     local pluginOpts = config.GetGlobalOption("fzfswitch.opts") or ""
