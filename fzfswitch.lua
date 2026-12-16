@@ -10,11 +10,24 @@ local os = import("os")
 -- CONFIGURATION
 -- =============
 
--- Register Global Configuration Options
+-- Command to list files.
 config.RegisterGlobalOption("fzfswitch", "cmd", "")
+
+-- How to sort files. "modified" or "accessed"
 config.RegisterGlobalOption("fzfswitch", "sort", "modified")
-config.RegisterGlobalOption("fzfswitch", "opts", "--layout reverse --tiebreak index --preview 'bat {} --style plain --color always' --preview-window 'right:75%'")
+
+-- Options for fzf.
+config.RegisterGlobalOption("fzfswitch", "opts",
+    "--layout reverse --tiebreak index --preview 'bat {} --style plain --color always' --preview-window 'right:75%'")
+
+-- Inherit fzf opts from env (`FZF_DEFAULT_OPTS`) if true
 config.RegisterGlobalOption("fzfswitch", "inherit_opts", false)
+
+-- How to open the file. Options: current, tab, vsplit, hsplit
+config.RegisterGlobalOption("fzfswitch", "open", "current")
+
+-- Jump to existing buffer if possible
+config.RegisterGlobalOption("fzfswitch", "reuse", true)
 
 -- =======
 -- HELPERS
