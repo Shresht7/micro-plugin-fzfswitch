@@ -4,17 +4,70 @@ VERSION = "0.1.0"
 local micro = import("micro")
 local config = import("micro/config")
 local shell = import("micro/shell")
+local os = import("os")
+
+-- =============
+-- CONFIGURATION
+-- =============
+
+-- Register Global Configuration Options
+config.RegisterGlobalOption("fzfswitch", "cmd", "")
+config.RegisterGlobalOption("fzfswitch", "sort", "modified")
+config.RegisterGlobalOption("fzfswitch", "opts", "--layout reverse --tiebreak index --preview 'bat {} --style plain --color always' --preview-window 'right:75%'")
+
+-- =======
+-- HELPERS
+-- =======
+
+--- The command to execute to get the list of files
+local function buildFileCommand()
+    local customCmd = config.GetGlobalOption("fzfswitch.cmd")
+    if customCmd ~= nil and customCmd ~= "" then
+        return customCmd
+    end
+
+    local sortMode = config.GetGlobalOption("fzfswitch.sort")
+    if sortMode ~= "accessed" then
+        sortMode = "modified"
+    end
+
+    -- rg respects .gitignore, works cross-platform, and reverse-sorts newest first
+    return "rg --files --sortr " .. sortMode
+end
 
 -- ========
 -- COMMANDS
 -- ========
 
-
 --- Switch files using fzf
 ---@param bp BufPane
 local function fzfSwitch(bp)
+    -- Determine the command to run to get the list of files
+    local fileCmd = buildFileCommand()
+
+    -- Check existing fzf environment variables
+    local prevCmd = os.Getenv("FZF_DEFAULT_COMMAND")
+    local prevOpt = os.Getenv("FZF_DEFAULT_OPTS")
+
+    -- Set the fzf cmd for this process
+    os.Setenv("FZF_DEFAULT_COMMAND", buildFileCommand())
+
+    -- Set the fzf options for this process
+    local pluginOpts = config.GetGlobalOption("fzfswitch.opts") or ""
+    os.Setenv("FZF_DEFAULT_OPTS", pluginOpts)
+
     -- Run fzf
-    local output, err = shell.RunInteractiveShell("fzf", false, true)
+    local ok, output, err = pcall(shell.RunInteractiveShell, "fzf", false, true)
+
+    -- Always restore environment variables so that later subshells stay clean
+    os.Setenv("FZF_DEFAULT_COMMAND", prevCmd)
+    os.Setenv("FZF_DEFAULT_OPTIONS", prevOpt)
+
+    -- Check for errors during fzf execution and handle them
+    if not ok then
+        micro.InfoBar():Error("fzfswitch " .. tostring(output))
+        return
+    end
     if err ~= nil then
         local msg = tostring(err)
         -- Exit 130 (Esc / Ctrl-C) and Exit 1 (No Match) are Normal Cancellations
@@ -24,6 +77,7 @@ local function fzfSwitch(bp)
         return
     end
 
+    -- Switch to the selected file
     local selected = output:gsub("[\r\n]+$", "")
     if selected ~= "" then
         bp:OpenCmd({selected})
