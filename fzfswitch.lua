@@ -415,6 +415,9 @@ local function fzfSwitch(bp)
     local prevCmd = os.Getenv("FZF_DEFAULT_COMMAND")
     local prevOpt = os.Getenv("FZF_DEFAULT_OPTS")
 
+    -- Construct the fzf command
+    local fzf = buildFzfCmd()
+
     -- Construct the fzf options
     local pluginOpts = config.GetGlobalOption("fzfswitch.opts") or ""
     local shouldInheritOpts = config.GetGlobalOption("fzfswitch.inherit_opts")
@@ -428,7 +431,6 @@ local function fzfSwitch(bp)
     os.Setenv("FZF_DEFAULT_OPTS", combinedOpts)
 
     -- Run fzf
-    local fzf = buildFzfCmd()
     local ok, output, err = pcall(shell.RunInteractiveShell, fzf, false, true)
 
     -- Always restore environment variables so that later subshells stay clean
@@ -452,7 +454,7 @@ local function fzfSwitch(bp)
 
     -- Switch to the selected file(s)
     local selected = parseSelectedPaths(output)
-    if selected ~= "" then
+    if #selected > 0 then
         openFiles(bp, selected)
     end
 end
